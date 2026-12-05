@@ -1,6 +1,6 @@
 # TODO:
 
-- [ ] first-impression slides quality: slides use the user's chosen frontend skill; if none installed, default to Impeccable
+- [x] first-impression slides quality: slides use the user's chosen frontend skill; if none installed, default to Impeccable
 - [ ] use a thumbnail as a place holder for videos in PDF exports
 - [ ] add better default styling
   - [ ] to heading tags
@@ -66,6 +66,10 @@
         better, and whether `orderFrontRegardless` avoids the focus steal
         without AppKit then calling the window occluded, are the two questions
         to answer on real hardware.
+- [ ] `export png` draws a hard dark vertical line (and drops the grid lines left of it)
+      inside `repeating-linear-gradient` backgrounds; the PDF of the same deck is clean
+      under `pdftoppm`, so it's the hayro rasterizer. Find out whether hayro can be
+      fixed or worked around (newer version, upstream issue, pattern handling)
 - [ ] `<video>` never renders in a GTK windowless export. A `GtkOffscreenWindow`
       starts no media pipeline, so the element never reports metadata and prints
       collapsed. `main` did the same, but only by racing the print against the
