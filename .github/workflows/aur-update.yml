@@ -8,19 +8,20 @@ name: 'Update AUR packages'
 #                      RPC. If that value is a placeholder it never matches what
 #                      users have installed and the package looks permanently out
 #                      of date, so we write the real version on every push.
-#   slideflare      -> pinned to a release, bumped when an `app-v*` tag lands.
+#   slideflare      -> pinned to a release, bumped when an `app-v*` release is published.
 #
 # Requires an `AUR_SSH_PRIVATE_KEY` secret: the private half of the SSH key
 # registered on the AUR account.
 #
 # Manual backfill: workflow_dispatch with package=slideflare re-pushes the
-# latest app-v* release (used when a tag run failed and the stable package
+# latest published app-v* release (used when a release run failed and the stable package
 # went stale).
 
 on:
   push:
     branches: [main]
-    tags: ['app-v*']
+  release:
+    types: [published]
   workflow_dispatch:
     inputs:
       package:
@@ -32,6 +33,9 @@ on:
 
 jobs:
   aur:
+    if: github.event_name != 'release' || (startsWith(github.event.release.tag_name, 'app-v') && !github.event.release.prerelease)
+    permissions:
+      contents: read
     runs-on: ubuntu-latest
     steps:
       - name: Check out the repo
@@ -42,16 +46,22 @@ jobs:
 
       - name: Work out which package to update
         id: target
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_PACKAGE: ${{ inputs.package }}
         run: |
-          input="${{ inputs.package }}"
-          if [[ "$GITHUB_REF" == refs/tags/app-v* ]]; then
+          if [[ "$GITHUB_EVENT_NAME" == release ]]; then
             version="${GITHUB_REF#refs/tags/app-v}"
             echo "package=slideflare" >> "$GITHUB_OUTPUT"
             echo "version=$version"   >> "$GITHUB_OUTPUT"
             echo "Stable release $version"
-          elif [[ "$input" == "slideflare" ]]; then
-            # Manual backfill from main: latest app-v* tag.
-            version=$(git describe --tags --abbrev=0 | sed 's/^app-v//')
+          elif [[ "$INPUT_PACKAGE" == "slideflare" ]]; then
+            tag=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq '.tagName')
+            if [[ "$tag" != app-v* ]]; then
+              echo "::error::Latest GitHub release is not an app release"
+              exit 1
+            fi
+            version="${tag#app-v}"
             echo "package=slideflare" >> "$GITHUB_OUTPUT"
             echo "version=$version"   >> "$GITHUB_OUTPUT"
             echo "Stable backfill $version"
