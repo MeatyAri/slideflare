@@ -28,6 +28,7 @@
 - [ ] Do not open links inside the app, open them in the browser, (ask for confirmation before opening the link)
 
 # Testing:
+
 - [ ] skill/app version skew: separate repos, so the latest skill can run against an older app and reference features it lacks. Add version gating or a minimum-app-version check
 
 - [x] teach slideflare-slides skill the CLI: agent create → render → verify cycle
