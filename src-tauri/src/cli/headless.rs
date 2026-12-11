@@ -120,26 +120,117 @@ fn render_summary(slides: &[Slide]) -> String {
     out
 }
 
+/// Run one of the skill module's async functions to completion.
+fn block_on<T>(future: impl std::future::Future<Output = T>) -> Result<T, i32> {
+    tokio::runtime::Runtime::new()
+        .map(|runtime| runtime.block_on(future))
+        .map_err(|e| fail(&format!("could not start async runtime: {e}")))
+}
+
+fn skill_env() -> Result<crate::skill::Env, i32> {
+    crate::skill::Env::from_env().map_err(|e| fail(&e))
+}
+
 /// Install or update the `slideflare-slides` agent skill.
 ///
-/// `updater::install_skill` is a `#[tauri::command]`, but it is a plain async
-/// function underneath and takes no app handle, so it runs here unchanged —
-/// the GUI dialog and the CLI drive exactly the same code.
-pub fn install_skill(source: Option<String>, quiet: bool) -> i32 {
-    let runtime = match tokio::runtime::Runtime::new() {
-        Ok(runtime) => runtime,
-        Err(e) => return fail(&format!("could not start async runtime: {e}")),
+/// Drives `skill::install`, the same function behind the GUI's button, so the
+/// two can't disagree about where the skill goes or which agents were picked.
+pub fn install_skill(source: Option<String>, agents: Vec<String>, quiet: bool) -> i32 {
+    let env = match skill_env() {
+        Ok(env) => env,
+        Err(code) => return code,
     };
-
-    match runtime.block_on(crate::updater::install_skill(source)) {
+    let explicit = !agents.is_empty();
+    let result = match block_on(crate::skill::install(
+        &env,
+        source.as_deref(),
+        explicit.then_some(agents),
+    )) {
+        Ok(result) => result,
+        Err(code) => return code,
+    };
+    match result {
         Ok(message) => {
             if !quiet {
                 println!("{message}");
+                // Without a terminal prompt, agents that turned up since the
+                // last pick are left alone; say so rather than skip silently.
+                let status = block_on(crate::skill::status(&env, false));
+                if let (false, Ok(status)) = (explicit, status) {
+                    let new: Vec<&str> = status
+                        .agents
+                        .iter()
+                        .filter(|a| a.new)
+                        .map(|a| a.id.as_str())
+                        .collect();
+                    if !new.is_empty() {
+                        eprintln!(
+                            "slideflare: not linked for newly found agents: {} (add them with --agent)",
+                            new.join(", ")
+                        );
+                    }
+                }
             }
             exit::OK
         }
         Err(message) => fail(&message),
     }
+}
+
+/// List detected agents: id, name, skills dir, and how each gets the skill.
+///
+/// Tab-separated so it reads in a terminal and still cuts cleanly in a script.
+/// The last column is `shared` (reads `~/.agents/skills/` directly), `linked`,
+/// or `-`; a `new` column follows for agents found since the last pick.
+pub fn skill_agents() -> i32 {
+    let env = match skill_env() {
+        Ok(env) => env,
+        Err(code) => return code,
+    };
+    let status = match block_on(crate::skill::status(&env, false)) {
+        Ok(status) => status,
+        Err(code) => return code,
+    };
+    if status.agents.is_empty() {
+        eprintln!("slideflare: no supported coding agents found");
+        return exit::OK;
+    }
+    for agent in status.agents {
+        let state = match (agent.shared, agent.linked) {
+            (true, _) => "shared",
+            (false, true) => "linked",
+            (false, false) => "-",
+        };
+        let new = if agent.new { "\tnew" } else { "" };
+        println!(
+            "{}\t{}\t{}\t{state}{new}",
+            agent.id, agent.name, agent.skills_dir
+        );
+    }
+    exit::OK
+}
+
+/// Compare the installed skill with the latest one.
+pub fn skill_status(quiet: bool) -> i32 {
+    let env = match skill_env() {
+        Ok(env) => env,
+        Err(code) => return code,
+    };
+    let status = match block_on(crate::skill::status(&env, true)) {
+        Ok(status) => status,
+        Err(code) => return code,
+    };
+    if let Some(error) = status.check_error {
+        return fail(&format!("could not check for skill updates: {error}"));
+    }
+    if !quiet {
+        match (status.installed, status.update_available) {
+            (false, _) => println!("not installed"),
+            (true, Some(true)) => println!("update available"),
+            (true, _) => println!("up to date ({})", status.skill_dir),
+        }
+    }
+    exit::OK
 }
 
 /// Write a shell completion script.

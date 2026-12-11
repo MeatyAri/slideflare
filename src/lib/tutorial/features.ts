@@ -87,7 +87,7 @@ export const TUTORIAL_FEATURES: TutorialFeature[] = [
     id: 'ai-decks',
     version: '0.1.0',
     title: 'Generate decks with AI',
-    body: 'Use the slideflare-slides skill to turn a plain-language prompt into a complete, styled Markdown deck. Install it into ~/.agents/skills/ with one click — your agent picks it up automatically.',
+    body: 'Use the slideflare-slides skill to turn a plain-language prompt into a complete, styled Markdown deck. Pick your coding agents (Claude Code, Codex, Cursor, …) and install it with one click — they pick it up automatically.',
     skillInstall: true
   },
   {

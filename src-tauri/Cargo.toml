@@ -72,6 +72,8 @@ windows = { version = "0.61", features = [
   "Win32_System_Console",
 ] }
 windows-core = "0.61"
+# Skill links: a junction needs no Developer Mode, unlike a directory symlink.
+junction = "1"
 
 # objc2-app-kit's printing types and objc2-foundation's NSURL live behind
 # features wry does not enable, so they are turned on here.
