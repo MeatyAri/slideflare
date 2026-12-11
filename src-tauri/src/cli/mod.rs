@@ -124,12 +124,28 @@ pub enum Command {
 
 #[derive(Debug, Subcommand)]
 pub enum SkillCommand {
-    /// Install or update the skill into `~/.agents/skills/`.
+    /// Install or update the skill for your coding agents.
+    ///
+    /// The skill is installed once into `~/.agents/skills/` and symlinked into
+    /// each other agent's skills directory. Without `--agent`, reuses the agents
+    /// picked last time (in the app or here), or on a first install every
+    /// detected agent.
     Install {
+        /// Link the skill for this agent; repeat for more. Replaces the saved
+        /// pick. Ids as `skill agents` lists them (`claude-code`, `cursor`, ...).
+        #[arg(long = "agent", short = 'a', value_name = "ID")]
+        agents: Vec<String>,
+
         /// Override the install source recorded at build time.
         #[arg(long, value_name = "SOURCE")]
         source: Option<String>,
     },
+
+    /// List the coding agents detected on this machine.
+    Agents,
+
+    /// Report whether the installed skill matches the latest one.
+    Status,
 }
 
 #[derive(Debug, Args)]
@@ -323,8 +339,16 @@ pub fn dispatch(cli: Cli) -> i32 {
         Command::Parse { deck, json } => headless::parse(&deck, json),
 
         Command::Skill {
-            command: SkillCommand::Install { source },
-        } => headless::install_skill(source, cli.quiet),
+            command: SkillCommand::Install { agents, source },
+        } => headless::install_skill(source, agents, cli.quiet),
+
+        Command::Skill {
+            command: SkillCommand::Agents,
+        } => headless::skill_agents(),
+
+        Command::Skill {
+            command: SkillCommand::Status,
+        } => headless::skill_status(cli.quiet),
 
         Command::Completions { shell } => headless::completions_to_stdout(shell),
     }

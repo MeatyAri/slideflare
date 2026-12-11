@@ -3,34 +3,32 @@
   import { cubicOut } from 'svelte/easing';
   import { openUrl } from '@tauri-apps/plugin-opener';
   import { INSTALL_SOURCE_CHOICES, type InstallSource, type UpdateStatus } from './updates.svelte';
+  import type { SkillInstaller } from './skill.svelte';
+  import SkillInstallerView from './SkillInstaller.svelte';
 
   interface Props {
     checking: boolean;
     status: UpdateStatus | null;
-    installingSkill: boolean;
-    skillMessage: string;
-    skillError: string;
+    skill: SkillInstaller;
     onClose: () => void;
     onRecheck: () => void;
     onChooseInstallSource: (source: InstallSource) => void;
-    onInstallSkill: () => void;
   }
 
-  let {
-    checking,
-    status,
-    installingSkill,
-    skillMessage,
-    skillError,
-    onClose,
-    onRecheck,
-    onChooseInstallSource,
-    onInstallSkill
-  }: Props = $props();
+  let { checking, status, skill, onClose, onRecheck, onChooseInstallSource }: Props = $props();
 
   let picked = $state<InstallSource | ''>('');
 
   const needsSource = $derived(status?.installSourceUnknown === true);
+
+  const skillLabel = $derived.by(() => {
+    const s = skill.status;
+    if (!s) return '';
+    if (!s.installed) return 'not installed';
+    if (s.updateAvailable === true) return 'update available';
+    if (s.updateAvailable === false) return 'up to date';
+    return 'installed';
+  });
 
   function onKeydown(e: KeyboardEvent) {
     if (e.key === 'Escape') {
@@ -137,30 +135,13 @@
           <div class="flex items-baseline justify-between gap-3">
             <h3 class="text-sm font-semibold text-gray-100">slideflare-slides skill</h3>
             <span class="text-xs text-gray-500">
-              {status.skillInstalled ? 'installed' : 'not installed'}
+              {skillLabel}
             </span>
           </div>
           <p class="text-xs leading-relaxed text-gray-400">
-            Lets your AI agent generate and edit full decks from a plain-language prompt. Installs
-            into <code class="font-mono">~/.agents/skills/</code>.
+            Lets your AI agent generate and edit full decks from a plain-language prompt.
           </p>
-          <button
-            class="self-start rounded-md bg-blue-600 px-4 py-1.5 text-sm font-semibold text-white transition-colors hover:bg-blue-500 disabled:cursor-not-allowed disabled:opacity-40"
-            disabled={installingSkill}
-            onclick={onInstallSkill}
-          >
-            {installingSkill
-              ? 'Installing…'
-              : status.skillInstalled
-                ? 'Update skill'
-                : 'Install skill'}
-          </button>
-          {#if skillMessage}
-            <p class="text-xs break-all text-green-400">{skillMessage}</p>
-          {/if}
-          {#if skillError}
-            <p class="text-xs break-all text-red-400">{skillError}</p>
-          {/if}
+          <SkillInstallerView installer={skill} checkUpdates />
         </div>
       {/if}
     </div>

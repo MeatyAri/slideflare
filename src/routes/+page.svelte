@@ -9,12 +9,14 @@
   import TutorialOverlay from '$lib/tutorial/TutorialOverlay.svelte';
   import { createUpdates } from '$lib/updates/updates.svelte';
   import UpdateDialog from '$lib/updates/UpdateDialog.svelte';
+  import { createSkillInstaller } from '$lib/updates/skill.svelte';
 
   let dragActive = $state(false);
   let error = $state('');
 
   const tutorial = createTutorial();
   const updates = createUpdates();
+  const skill = createSkillInstaller();
 
   onMount(() => {
     // A deck named on the command line goes straight to the presentation,
@@ -163,10 +165,7 @@
     version={tutorial.version}
     slides={tutorial.slides}
     onDismiss={() => tutorial.dismiss()}
-    onInstallSkill={() => updates.installSkill()}
-    installingSkill={updates.installingSkill}
-    skillMessage={updates.skillMessage}
-    skillError={updates.skillError}
+    {skill}
   />
 {/if}
 
@@ -174,12 +173,12 @@
   <UpdateDialog
     checking={updates.checking}
     status={updates.status}
-    installingSkill={updates.installingSkill}
-    skillMessage={updates.skillMessage}
-    skillError={updates.skillError}
+    {skill}
     onClose={() => updates.close()}
-    onRecheck={() => updates.check()}
+    onRecheck={() => {
+      updates.check();
+      skill.refresh(true);
+    }}
     onChooseInstallSource={(source) => updates.chooseInstallSource(source)}
-    onInstallSkill={() => updates.installSkill()}
   />
 {/if}

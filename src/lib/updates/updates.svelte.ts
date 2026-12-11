@@ -46,7 +46,6 @@ export interface UpdateStatus {
   releaseUrl: string | null;
   /** Set when the check failed (offline, rate limited, ...). */
   error: string | null;
-  skillInstalled: boolean;
 }
 
 export function getStoredInstallSource(): InstallSource | null {
@@ -71,22 +70,17 @@ export function setStoredInstallSource(source: InstallSource): void {
  *
  * Checks the app and the skill together, and handles the case where the install
  * source is unknown by surfacing a picker before it can report an app update.
+ * Installing the skill is `createSkillInstaller`'s job.
  */
 export function createUpdates() {
   const state = $state({
     open: false,
     checking: false,
-    status: null as UpdateStatus | null,
-    /** Set while the skill is being installed/updated. */
-    installingSkill: false,
-    skillMessage: '',
-    skillError: ''
+    status: null as UpdateStatus | null
   });
 
   async function check(): Promise<void> {
     state.checking = true;
-    state.skillMessage = '';
-    state.skillError = '';
     try {
       state.status = await invoke<UpdateStatus>('check_updates', {
         userInstallSource: getStoredInstallSource()
@@ -100,8 +94,7 @@ export function createUpdates() {
         appUpdateAvailable: false,
         updateCommand: null,
         releaseUrl: null,
-        error: String(e),
-        skillInstalled: false
+        error: String(e)
       };
     } finally {
       state.checking = false;
@@ -123,22 +116,6 @@ export function createUpdates() {
     await check();
   }
 
-  async function installSkill(): Promise<void> {
-    state.installingSkill = true;
-    state.skillMessage = '';
-    state.skillError = '';
-    try {
-      state.skillMessage = await invoke<string>('install_skill', {
-        userInstallSource: getStoredInstallSource()
-      });
-      if (state.status) state.status.skillInstalled = true;
-    } catch (e) {
-      state.skillError = String(e);
-    } finally {
-      state.installingSkill = false;
-    }
-  }
-
   return {
     get open() {
       return state.open;
@@ -149,19 +126,9 @@ export function createUpdates() {
     get status() {
       return state.status;
     },
-    get installingSkill() {
-      return state.installingSkill;
-    },
-    get skillMessage() {
-      return state.skillMessage;
-    },
-    get skillError() {
-      return state.skillError;
-    },
     openDialog: open,
     close,
     check,
-    chooseInstallSource,
-    installSkill
+    chooseInstallSource
   };
 }

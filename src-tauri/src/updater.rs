@@ -1,26 +1,17 @@
-//! Update checking and skill installation.
+//! App update checking.
 //!
-//! Two independent things are checked:
-//!   - the app itself, via GitHub. Stable installs compare the latest release
-//!     tag against `CARGO_PKG_VERSION`; git installs compare the upstream
-//!     default-branch head against the commit baked in at build time.
-//!   - the `slideflare-slides` agent skill, installed into `~/.agents/skills/`
-//!     either through a package runner (`bunx`/`npx`) or by unpacking the repo
-//!     tarball.
+//! Stable installs compare the latest release tag against `CARGO_PKG_VERSION`;
+//! git installs compare the upstream default-branch head against the commit
+//! baked in at build time. The agent skill is checked separately, by
+//! [`crate::skill`].
 //!
 //! How the app was installed decides how it can be updated, so the install
 //! source is baked in at compile time by `build.rs`. When it is missing the
 //! frontend asks the user to pick one and stores the answer.
 
-use std::io::Cursor;
-use std::path::{Path, PathBuf};
-use std::process::Command;
-
 use serde::{Deserialize, Serialize};
 
 const APP_REPO: &str = "MeatyAri/slideflare";
-const SKILL_REPO: &str = "MeatyAri/slideflare-slides";
-const SKILL_NAME: &str = "slideflare-slides";
 const USER_AGENT: &str = concat!("slideflare/", env!("CARGO_PKG_VERSION"));
 
 const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -68,12 +59,12 @@ impl InstallSource {
         matches!(self, Self::AurGit | Self::Source)
     }
 
-    /// Package runner to install the skill with, when one applies.
-    fn skill_runner(self) -> Option<&'static str> {
+    /// Package runners to try for the `skills` CLI, most fitting first: the one
+    /// matching how the app was installed, then the other.
+    pub(crate) fn skill_runners(self) -> [&'static str; 2] {
         match self {
-            Self::Bun => Some("bunx"),
-            Self::Npm => Some("npx"),
-            _ => None,
+            Self::Npm => ["npx", "bunx"],
+            _ => ["bunx", "npx"],
         }
     }
 
@@ -111,7 +102,6 @@ pub struct UpdateStatus {
     pub release_url: Option<String>,
     /// Set when the check itself failed (offline, rate limited, ...).
     pub error: Option<String>,
-    pub skill_installed: bool,
 }
 
 #[derive(Deserialize)]
@@ -129,7 +119,7 @@ fn short(sha: &str) -> String {
     sha.chars().take(7).collect()
 }
 
-fn client() -> Result<reqwest::Client, String> {
+pub(crate) fn client() -> Result<reqwest::Client, String> {
     reqwest::Client::builder()
         .user_agent(USER_AGENT)
         .build()
@@ -161,22 +151,9 @@ fn is_newer(current: &str, candidate: &str) -> bool {
     false
 }
 
-/// `~/.agents/skills/`
-fn skills_dir() -> Result<PathBuf, String> {
-    dirs::home_dir()
-        .map(|h| h.join(".agents").join("skills"))
-        .ok_or_else(|| "could not locate home directory".to_string())
-}
-
-fn skill_installed() -> bool {
-    skills_dir()
-        .map(|d| d.join(SKILL_NAME).join("SKILL.md").exists())
-        .unwrap_or(false)
-}
-
 /// The install source in effect: the build-time value, or the user's stored
 /// choice when the build didn't record one.
-fn effective_source(user_choice: Option<&str>) -> (InstallSource, bool) {
+pub(crate) fn effective_source(user_choice: Option<&str>) -> (InstallSource, bool) {
     let built_in = BUILD_INSTALL_SOURCE
         .map(InstallSource::parse)
         .unwrap_or(InstallSource::Unknown);
@@ -218,7 +195,7 @@ async fn latest_commit() -> Result<String, String> {
         .sha)
 }
 
-fn check_status(res: reqwest::Response) -> Result<reqwest::Response, String> {
+pub(crate) fn check_status(res: reqwest::Response) -> Result<reqwest::Response, String> {
     let status = res.status();
     if status.is_success() {
         Ok(res)
@@ -229,14 +206,13 @@ fn check_status(res: reqwest::Response) -> Result<reqwest::Response, String> {
     }
 }
 
-/// Check for app and skill updates.
+/// Check for app updates.
 ///
 /// `userInstallSource` is the source the user picked previously, used only when
 /// the build didn't record one.
 #[tauri::command]
 pub async fn check_updates(user_install_source: Option<String>) -> UpdateStatus {
     let (source, unknown) = effective_source(user_install_source.as_deref());
-    let installed_skill = skill_installed();
 
     let mut status = UpdateStatus {
         install_source: source,
@@ -250,7 +226,6 @@ pub async fn check_updates(user_install_source: Option<String>) -> UpdateStatus 
         update_command: source.update_command().map(str::to_string),
         release_url: None,
         error: None,
-        skill_installed: installed_skill,
     };
 
     if source.tracks_git() {
@@ -279,125 +254,6 @@ pub async fn check_updates(user_install_source: Option<String>) -> UpdateStatus 
     }
 
     status
-}
-
-/// Install or update the `slideflare-slides` skill.
-///
-/// Uses `bunx`/`npx` when the install source implies one is present, otherwise
-/// downloads the repo tarball and unpacks it into `~/.agents/skills/`.
-#[tauri::command]
-pub async fn install_skill(user_install_source: Option<String>) -> Result<String, String> {
-    let (source, _) = effective_source(user_install_source.as_deref());
-
-    if let Some(runner) = source.skill_runner() {
-        if which::which(runner).is_ok() {
-            return run_skill_runner(runner);
-        }
-    }
-    install_skill_from_tarball().await
-}
-
-fn run_skill_runner(runner: &str) -> Result<String, String> {
-    let out = Command::new(runner)
-        .args(["skills", "add", SKILL_REPO])
-        .output()
-        .map_err(|e| format!("could not run {runner}: {e}"))?;
-    if out.status.success() {
-        Ok(format!("Skill installed with {runner}."))
-    } else {
-        Err(format!(
-            "{runner} failed: {}",
-            String::from_utf8_lossy(&out.stderr).trim()
-        ))
-    }
-}
-
-/// Download the skill repo and install it into `~/.agents/skills/`.
-///
-/// The skill is just Markdown (`SKILL.md` plus a README today), but it is
-/// installed as a directory rather than a single file: that is the layout the
-/// skills ecosystem expects, and it keeps working if the repo later grows
-/// reference files. Grabbing the repo tarball gets that in one request without
-/// hardcoding a file list that would silently miss new files.
-async fn install_skill_from_tarball() -> Result<String, String> {
-    let url = format!("https://api.github.com/repos/{SKILL_REPO}/tarball/HEAD");
-    let res = client()?
-        .get(url)
-        .send()
-        .await
-        .map_err(|e| format!("could not download skill: {e}"))?;
-    let res = check_status(res)?;
-    let bytes = res
-        .bytes()
-        .await
-        .map_err(|e| format!("could not read download: {e}"))?;
-
-    let dest_root = skills_dir()?;
-    std::fs::create_dir_all(&dest_root)
-        .map_err(|e| format!("could not create {}: {e}", dest_root.display()))?;
-
-    // Unpack next to the target, then swap, so a failed download never leaves a
-    // half-written skill behind.
-    let staging = dest_root.join(format!(".{SKILL_NAME}.new"));
-    if staging.exists() {
-        let _ = std::fs::remove_dir_all(&staging);
-    }
-    std::fs::create_dir_all(&staging).map_err(|e| format!("could not create staging dir: {e}"))?;
-
-    let unpacked = unpack_tarball(&bytes, &staging).inspect_err(|_| {
-        let _ = std::fs::remove_dir_all(&staging);
-    })?;
-
-    let dest = dest_root.join(SKILL_NAME);
-    let backup = dest_root.join(format!(".{SKILL_NAME}.old"));
-    if dest.exists() {
-        let _ = std::fs::remove_dir_all(&backup);
-        std::fs::rename(&dest, &backup)
-            .map_err(|e| format!("could not move existing skill aside: {e}"))?;
-    }
-    match std::fs::rename(&unpacked, &dest) {
-        Ok(()) => {
-            let _ = std::fs::remove_dir_all(&backup);
-            let _ = std::fs::remove_dir_all(&staging);
-            Ok(format!("Skill installed to {}.", dest.display()))
-        }
-        Err(e) => {
-            // Put the previous version back rather than leaving nothing.
-            if backup.exists() {
-                let _ = std::fs::rename(&backup, &dest);
-            }
-            let _ = std::fs::remove_dir_all(&staging);
-            Err(format!("could not install skill: {e}"))
-        }
-    }
-}
-
-/// Unpack a gzipped tar into `into`, returning the single top-level directory
-/// GitHub wraps its tarballs in.
-fn unpack_tarball(bytes: &[u8], into: &Path) -> Result<PathBuf, String> {
-    let decoder = flate2::read::GzDecoder::new(Cursor::new(bytes));
-    tar::Archive::new(decoder)
-        .unpack(into)
-        .map_err(|e| format!("could not unpack skill archive: {e}"))?;
-
-    let mut entries = std::fs::read_dir(into)
-        .map_err(|e| format!("could not read unpacked archive: {e}"))?
-        .filter_map(Result::ok)
-        .map(|e| e.path())
-        .filter(|p| p.is_dir());
-
-    let root = entries
-        .next()
-        .ok_or_else(|| "skill archive was empty".to_string())?;
-    if entries.next().is_some() {
-        return Err("unexpected skill archive layout".to_string());
-    }
-    // A download that arrived intact but carries no SKILL.md is not a skill;
-    // refuse it rather than replacing a working install with something inert.
-    if !root.join("SKILL.md").exists() {
-        return Err("downloaded archive contains no SKILL.md".to_string());
-    }
-    Ok(root)
 }
 
 #[cfg(test)]
@@ -455,37 +311,9 @@ mod tests {
     }
 
     #[test]
-    fn runner_only_for_package_manager_installs() {
-        assert_eq!(InstallSource::Bun.skill_runner(), Some("bunx"));
-        assert_eq!(InstallSource::Npm.skill_runner(), Some("npx"));
-        assert_eq!(InstallSource::Aur.skill_runner(), None);
-        assert_eq!(InstallSource::Unknown.skill_runner(), None);
-    }
-}
-
-#[cfg(test)]
-mod install_smoke {
-    /// Hits the network; run explicitly with --ignored.
-    #[tokio::test]
-    #[ignore]
-    async fn installs_skill_into_home() {
-        let tmp = std::env::temp_dir().join("sf_skill_smoke");
-        let _ = std::fs::remove_dir_all(&tmp);
-        std::fs::create_dir_all(&tmp).unwrap();
-        std::env::set_var("HOME", &tmp);
-
-        let msg = super::install_skill_from_tarball().await.unwrap();
-        println!("MSG: {msg}");
-
-        let dest = tmp.join(".agents/skills/slideflare-slides");
-        println!("SKILL.md exists: {}", dest.join("SKILL.md").exists());
-        println!("README.md exists: {}", dest.join("README.md").exists());
-        let mut leftovers: Vec<String> = std::fs::read_dir(tmp.join(".agents/skills"))
-            .unwrap()
-            .filter_map(|e| e.ok())
-            .map(|e| e.file_name().to_string_lossy().to_string())
-            .collect();
-        leftovers.sort();
-        println!("skills dir contents: {leftovers:?}");
+    fn npm_installs_prefer_npx() {
+        assert_eq!(InstallSource::Npm.skill_runners(), ["npx", "bunx"]);
+        assert_eq!(InstallSource::Bun.skill_runners(), ["bunx", "npx"]);
+        assert_eq!(InstallSource::Aur.skill_runners(), ["bunx", "npx"]);
     }
 }

@@ -90,7 +90,7 @@ Lives in `src-tauri/src/cli/`. Arguments are parsed with clap in `main.rs`
 run with no webview at all and lets `export` configure its own window.
 
 - `cli/mod.rs` — argument definitions, exit codes, path resolution, dispatch.
-- `cli/headless.rs` — `validate`, `parse`, `skill install`, `completions`. Never
+- `cli/headless.rs` — `validate`, `parse`, `skill install`/`agents`, `completions`. Never
   constructs a `tauri::Builder`.
 - `cli/gui.rs` — boots the app for both presentation and export mode.
 
@@ -152,6 +152,18 @@ scratch file, and `cli::gui::finish_export` rasterizes it with hayro
 (`src-tauri/src/export/png.rs`, pure Rust, pinned `=0.9.0`) before exiting.
 Keep it that way — the images then show exactly what the PDF shows, and the
 only platform code involved is the print path CI already gates.
+
+## Agent skill
+
+`src-tauri/src/skill/`. One real copy lives in `~/.agents/skills/slideflare-slides`
+(read directly by Codex, Cursor, Pi, Zed, ...); every other picked agent gets a
+symlink to it (a junction on Windows). Never install copies. The pick is saved
+in `<config dir>/slideflare/skill.json`; updates reuse it and only agents not in
+its `seen` list are asked about. Installs go through `bunx/npx skills@latest add
+-g -y -a universal <ids>` (`universal` is what forces links instead of a copy),
+falling back to the GitHub tarball. "Up to date" means the installed files equal
+the latest tarball's, compared file by file. `skill/agents.rs` mirrors the
+`skills` CLI agent table by hand — keep ids and paths in step with it.
 
 ## Versioning
 

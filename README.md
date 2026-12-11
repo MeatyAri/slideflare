@@ -81,7 +81,10 @@ slideflare export html deck.md -o out.html  # render to a single self-contained 
 slideflare export png  deck.md -o slides/   # one image per slide: slides/slide-01.png, ...
 slideflare validate deck.md                 # check it parses (no window)
 slideflare parse deck.md --json             # dump the parsed slides
-slideflare skill install                    # install/update the slideflare-slides skill
+slideflare skill install                    # install/update the skill for the agents picked last time
+slideflare skill install -a claude-code     # ...or pick the agents to link it for
+slideflare skill agents                     # list detected agents and how each gets the skill
+slideflare skill status                     # is the installed skill the latest?
 slideflare completions fish                 # shell completions (bash/zsh/fish/powershell/elvish)
 ```
 

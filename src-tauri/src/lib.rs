@@ -2,6 +2,7 @@ pub mod cli;
 pub mod export;
 pub mod incremental;
 pub mod parser;
+pub mod skill;
 pub mod updater;
 mod watcher;
 
