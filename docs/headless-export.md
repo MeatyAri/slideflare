@@ -23,6 +23,38 @@ is pixel-for-pixel what the same machine produces with a real window.
 Everything under "Evidence" was measured on one machine: Arch, Wayland session,
 WebKitGTK 2.52.5, GTK 3.24.52, GTK 4.22.4.
 
+## Linux GPU and VM checks
+
+On Hyprland with WebKitGTK 2.54.3 and NVIDIA, the default DMA-BUF renderer tried
+to create a GL context on the GTK offscreen window and aborted. Setting WebKit's
+hardware acceleration policy after webview creation was too late. Linux exports
+now set `WEBKIT_DISABLE_DMABUF_RENDERER=1` before GTK starts, except when
+`SLIDEFLARE_EXPORT_WINDOW=visible` requests the windowed reference.
+
+Check the exit status even when all output files exist. The visible reference
+also exposed a shutdown race. A worker called `exit` while GTK was drawing on the
+main thread, which crashed in NVIDIA's `_glClearColor`. Linux export workers now
+flush output and call `_exit` to skip concurrent driver teardown.
+
+To exercise both paths on a GPU desktop, run these commands from the repo root
+with a release build that includes `custom-protocol`.
+
+```bash
+set -e
+out=$(mktemp -d)
+bin=src-tauri/target/release/slideflare
+deck=examples/intro-to-slideflare.md
+env -u SLIDEFLARE_EXPORT_WINDOW "$bin" export png "$deck" -o "$out/offscreen"
+SLIDEFLARE_EXPORT_WINDOW=visible "$bin" export png "$deck" -o "$out/visible"
+diff -qr "$out/offscreen" "$out/visible"
+```
+
+Both paths produced identical images for all 12 slides on the GPU desktop.
+An Ubuntu 26.04.1 live VM with WebKitGTK 2.52.3 and software rendering also
+produced matching images, but did not reproduce either GPU crash. For the
+Wayland title bar check, try each of Close, Minimize and Maximize on a fresh
+window. Maximizing by double-clicking the title bar first masks the bug.
+
 ## The question
 
 `slideflare export pdf` used to boot the full app, create a real toplevel window,

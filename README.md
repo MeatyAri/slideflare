@@ -91,10 +91,11 @@ slideflare completions fish                 # shell completions (bash/zsh/fish/p
 `validate` and `parse` are headless — no window, no webview — so they are quick enough
 for an editor's on-save hook or a pre-commit check.
 
-The exports are not: rendering a deck means running it. PDF export drives the platform's
-own print pipeline against the live webview, and the HTML export captures the stylesheet
-Tailwind generates at runtime, so both open a window (parked offscreen) for the duration.
-On a headless Linux box, wrap it: `xvfb-run -a slideflare export pdf deck.md -o out.pdf`.
+Exports use a live webview offscreen. On Linux, the process still needs access to a
+Wayland or X11 display. For an agent without display access, use
+`xvfb-run -a slideflare export pdf deck.md -o out.pdf`. If the agent cannot create
+the webview profile in its home directory, SlideFlare tries `XDG_RUNTIME_DIR` for
+the export. You can also point `XDG_DATA_HOME` at a writable directory.
 
 PNG export is the PDF export, rasterized in-process — no poppler or other tool to install,
 same output on every platform. Images are 1280 px wide unless you pass `--width`, and the
@@ -128,6 +129,11 @@ paru -S slideflare-git    # Latest git HEAD
 ```
 
 ### Linux & macOS
+
+On Hyprland, launch `slideflare` without WebKit overrides. With WebKitGTK 2.54 or
+newer, SlideFlare ignores inherited `WEBKIT_DISABLE_COMPOSITING_MODE=1` and
+`WEBKIT_DISABLE_DMABUF_RENDERER=1` for presentation windows on Hyprland.
+Linux offscreen exports disable DMA-BUF automatically.
 
 **Linux & macOS (binary):**
 

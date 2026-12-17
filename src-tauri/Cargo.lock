@@ -4678,6 +4678,7 @@ dependencies = [
  "hayro",
  "imara-diff",
  "junction",
+ "libc",
  "mime_guess",
  "negahban",
  "notify 8.2.0",

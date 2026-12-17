@@ -224,7 +224,7 @@ fn builder() -> tauri::Builder<tauri::Wry> {
 ///
 /// `None` is the untouched original behaviour: the drag-and-drop screen.
 pub fn run(deck: Option<PathBuf>) -> i32 {
-    run_app(AppState::new(deck.map(path_to_string), None), false)
+    run_app(AppState::new(deck.map(path_to_string), None), None)
 }
 
 /// Start the app, in whichever mode.
@@ -234,7 +234,32 @@ pub fn run(deck: Option<PathBuf>) -> i32 {
 /// `_EMBED_INFO_PLIST` symbol, so a second one anywhere fails the link with
 /// "symbol `_EMBED_INFO_PLIST` is already defined" — and only on macOS, so
 /// neither a Linux nor a Windows build will warn you about it first.
-fn run_app(state: AppState, export_mode: bool) -> i32 {
+fn run_app(state: AppState, export_timeout: Option<u64>) -> i32 {
+    // The one and only expansion. Read the note above before adding another.
+    let context = tauri::generate_context!();
+    let export_mode = export_timeout.is_some();
+
+    // Finish process environment changes before GTK or the export watchdog
+    // starts any threads.
+    #[cfg(target_os = "linux")]
+    if let Err(message) = linux::prepare_webview(&context.config().identifier, export_mode) {
+        return fail(&message);
+    }
+    if let Some(seconds) = export_timeout {
+        start_watchdog(seconds);
+    }
+
+    // tao expects GTK initialization to succeed and panics otherwise. Agents
+    // can inherit a display name without access to its socket or credentials.
+    // gtk::init checks the connection and is idempotent on the main thread.
+    #[cfg(gtk_platform)]
+    if let Err(error) = gtk::init() {
+        return fail(&format!(
+            "{error}. SlideFlare needs access to a Wayland or X11 display. \
+             For headless exports, run slideflare under xvfb-run -a."
+        ));
+    }
+
     let builder = builder().manage(state).setup(move |app| {
         if export_mode {
             configure_export_window(app)?;
@@ -243,15 +268,15 @@ fn run_app(state: AppState, export_mode: bool) -> i32 {
             // onto the desktop, not even for the frame between it being mapped
             // and being moved or hidden again. Presentation mode therefore has
             // to ask for it.
-            app.get_webview_window("main")
-                .expect("the main window is declared in tauri.conf.json")
-                .show()?;
+            let window = app
+                .get_webview_window("main")
+                .expect("the main window is declared in tauri.conf.json");
+            #[cfg(gtk_platform)]
+            enable_header_buttons(&window.gtk_window()?);
+            window.show()?;
         }
         Ok(())
     });
-
-    // The one and only expansion. Read the note above before adding another.
-    let context = tauri::generate_context!();
 
     if !export_mode {
         builder
@@ -280,6 +305,29 @@ fn run_app(state: AppState, export_mode: bool) -> i32 {
 
     // Unreachable in practice: the callback above exits first.
     fail("export ended without reporting a result")
+}
+
+#[cfg(target_os = "linux")]
+mod linux;
+
+/// tao 0.34 wraps the Wayland header in an event box above the buttons.
+/// Put it behind them before the first map so clicks reach them immediately.
+#[cfg(gtk_platform)]
+fn enable_header_buttons(window: &gtk::ApplicationWindow) {
+    use gtk::prelude::*;
+
+    let Some(wrapper) = window
+        .titlebar()
+        .and_then(|bar| bar.downcast::<gtk::EventBox>().ok())
+    else {
+        return;
+    };
+    if wrapper
+        .child()
+        .is_some_and(|child| child.is::<gtk::HeaderBar>())
+    {
+        wrapper.set_above_child(false);
+    }
 }
 
 /// Put the deck where a batch job belongs: out of sight.
@@ -667,11 +715,9 @@ pub fn run_export(args: ExportArgs, quiet: bool) -> i32 {
         out_path: path_to_string(out_path),
     };
 
-    start_watchdog(args.timeout);
-
     run_app(
         AppState::new(Some(path_to_string(deck)), Some(request)),
-        true,
+        Some(args.timeout),
     )
 }
 
@@ -737,7 +783,21 @@ pub fn finish_export(ok: bool, message: Option<&str>) -> ! {
 
     let _ = std::io::stdout().flush();
     let _ = std::io::stderr().flush();
-    std::process::exit(code);
+    exit_export(code);
+}
+
+/// Finish and timeout both run on worker threads. On Linux, libc exit
+/// handlers can tear down the GPU driver while GTK is still drawing on the
+/// main thread, causing a SIGSEGV even after the output path was printed.
+fn exit_export(code: i32) -> ! {
+    #[cfg(target_os = "linux")]
+    // SAFETY: the export has finished or timed out, scratch cleanup is done
+    // and the caller flushed output. _exit skips process-wide exit handlers.
+    unsafe {
+        libc::_exit(code)
+    }
+    #[cfg(not(target_os = "linux"))]
+    std::process::exit(code)
 }
 
 /// Give up if the export never reports back.
@@ -756,7 +816,7 @@ fn start_watchdog(seconds: u64) {
         discard_png_scratch();
         eprintln!("slideflare: export timed out after {seconds}s");
         let _ = std::io::stderr().flush();
-        std::process::exit(exit::TIMEOUT);
+        exit_export(exit::TIMEOUT);
     });
 }
 
